@@ -13,7 +13,7 @@ function CareerAssistantPage({ chat, typing, onAsk, message, setMessage, onClear
       <div className="page-heading">
         <span className="eyebrow">YOUR CAREER COPILOT</span>
         <h1>AI Career Assistant</h1>
-        <p>Rule-Based AI Demo — No External AI API Connected.</p>
+        <p>Rule-based guidance based on your profile and available internships.</p>
       </div>
       <section className="card assistant-panel">
         <div className="assistant-intro">

@@ -109,8 +109,6 @@ function normalizeStoredValue(key, value, fallback) {
   }
 
   if (key === "theme") return value === "dark" || value === "light" ? value : fallback;
-  if (key === "session") return typeof value === "boolean" ? value : fallback;
-
   if (Array.isArray(value)) {
     switch (key) {
       case "saved":
@@ -254,7 +252,6 @@ function App() {
   const [demoLikes, setDemoLikes] = useStored("likes", []);
   const [demoProgress, setDemoProgress] = useStored("progress", []);
   const [theme, setTheme] = useStored("theme", "dark");
-  const [demoSession, setDemoSession] = useStored("session", false);
   const [demoNotes, setDemoNotes] = useStored("notifications", []);
   const [authUser, setAuthUser] = useState(null);
   const [authPending, setAuthPending] = useState(Boolean(supabase));
@@ -593,26 +590,18 @@ function App() {
     }
   }, [authUser, reportFailure, setDemoApps]);
 
-  const enter = useCallback(() => {
-    setDemoSession(true);
-    navigate("/app");
-  }, [navigate, setDemoSession]);
-
   const signIn = useCallback(async ({ email, password }) => {
     if (!supabase) throw new Error("Supabase is not configured. Add the project URL and publishable key.");
-    setDemoSession(false);
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw error;
     if (!data.session) throw new Error("Sign-in did not create an active session.");
     setAuthUser(data.user);
-    setDemoSession(false);
     setAuthInitError("");
     navigate("/app");
-  }, [navigate, setDemoSession]);
+  }, [navigate]);
 
   const signUp = useCallback(async ({ name, email, password }) => {
     if (!supabase) throw new Error("Supabase is not configured. Add the project URL and publishable key.");
-    setDemoSession(false);
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
@@ -624,12 +613,11 @@ function App() {
     if (error) throw error;
     if (data.session) {
       setAuthUser(data.user);
-      setDemoSession(false);
       navigate("/app");
       return;
     }
     return { message: "Check your email for a verification link before signing in." };
-  }, [navigate, setDemoSession]);
+  }, [navigate]);
 
   const requestPasswordReset = useCallback(async ({ email }) => {
     if (!supabase) throw new Error("Supabase is not configured. Add the project URL and publishable key.");
@@ -655,12 +643,9 @@ function App() {
         reportFailure("log out", error);
         return;
       }
-      setDemoSession(false);
-    } else {
-      setDemoSession(false);
     }
     navigate("/");
-  }, [authUser, navigate, reportFailure, setDemoSession]);
+  }, [authUser, navigate, reportFailure]);
 
   const saveProfile = useCallback(async (nextProfile) => {
     if (authUser) {
@@ -895,7 +880,7 @@ function App() {
 
   const isAppRoute = location.pathname.startsWith("/app");
   if (isAppRoute && authPending) return <PageLoading />;
-  if (isAppRoute && !authUser && (!demoSession || authInitError)) {
+  if (isAppRoute && !authUser) {
     return <Navigate to="/login" replace />;
   }
 
@@ -917,7 +902,7 @@ function App() {
           </nav>
           <div className="nav-actions">
             <Link to="/login" className="login-link">Log in</Link>
-            <button className="primary" onClick={enter}>Launch demo <ArrowUpRight size={16} /></button>
+            <Link className="primary" to="/signup">Get Started <ArrowUpRight size={16} /></Link>
           </div>
         </header>
         {authMode ? (
@@ -939,10 +924,9 @@ function App() {
                 <h1>Your ambition,<br /><span className="gradient-text">in orbit.</span></h1>
                 <p>Discover internships, make your skills visible, and find your people. Your next chapter starts with one small step.</p>
                 <div className="hero-actions">
-                  <button className="primary" onClick={() => { setDemoSession(true); navigate("/app/find"); }}>
-                    Explore internships <ArrowUpRight size={17} />
-                  </button>
-                  <button className="secondary-cta" onClick={enter}>Take a quick tour <ArrowUpRight size={17} /></button>
+                  <Link className="primary" to="/signup">
+                    Get Started <ArrowUpRight size={17} />
+                  </Link>
                 </div>
                 <div className="social-proof"><div className="avatar-stack"><span>A</span><span>M</span><span>I</span><span>+</span></div><p>Make progress, together.</p></div>
               </div>
@@ -975,9 +959,9 @@ function App() {
               </div>
             </section>
             <section id="how-it-works" className="closing-cta">
-              <Reveal className="closing-card glass-panel"><span className="eyebrow">YOUR JOURNEY STARTS HERE</span><h2>One small step<br />can change your <span className="gradient-text">trajectory.</span></h2><button className="primary" onClick={enter}>Open your workspace <ArrowUpRight size={17} /></button><p>Demo data only · No account required</p></Reveal>
+              <Reveal className="closing-card glass-panel"><span className="eyebrow">YOUR JOURNEY STARTS HERE</span><h2>One small step<br />can change your <span className="gradient-text">trajectory.</span></h2><Link className="primary" to="/signup">Get Started <ArrowUpRight size={17} /></Link></Reveal>
             </section>
-            <footer className="site-footer"><Link to="/" className="brand"><Compass /> InternPilot <span>AI</span></Link><p>University project · Fictional demo listings · No guarantee of selection.</p><span>Discover. Connect. Grow.</span></footer>
+            <footer className="site-footer"><Link to="/" className="brand"><Compass /> InternPilot <span>AI</span></Link><p>University project · Fictional internship listings · No guarantee of selection.</p><span>Discover. Connect. Grow.</span></footer>
           </main>
         )}
       </div>

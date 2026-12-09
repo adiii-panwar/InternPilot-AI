@@ -70,7 +70,7 @@ export default function AuthPage({
       </p>
       {!configured && (
         <p role="status">
-          Supabase is not configured. Add the project URL and publishable key to your local environment to use account access. Demo mode remains available separately.
+          Supabase is not configured. Add the project URL and publishable key to your environment to enable account access.
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -124,7 +124,7 @@ export default function AuthPage({
           <Link to={isSignup ? "/login" : "/signup"}>{isSignup ? "Log in" : "Create an account"}</Link>
         </p>
       )}
-      <p>Want to explore first? <Link to="/">Return to the demo landing page</Link>.</p>
+      <p><Link to="/">Return to the landing page</Link>.</p>
     </div>
   );
 }

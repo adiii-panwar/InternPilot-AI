@@ -1,6 +1,6 @@
 # InternPilot AI
 
-React/Vite career exploration app with a separate local demo mode and optional Supabase accounts. Demo internship listings are fictional. Recommendations remain rule-based and use the active profile’s skills.
+React/Vite career exploration app with Supabase authentication and database integration. Dashboard routes require an active Supabase session. Internship listings are fictional. Recommendations remain rule-based and use the active profile’s skills.
 
 ## Run locally
 
@@ -21,7 +21,7 @@ Only a publishable/anon key belongs in this browser app. Never add a service-rol
 
 ## Connected account features
 
-Supabase Auth handles signup, email verification, login, persistent sessions, logout, and password reset. Account data uses RLS-protected tables for profiles/privacy, internships, saved roles, applications, friendships and requests, career activities/reactions, shared internships, notifications, and roadmap progress. Demo state remains in its existing `ip-*` LocalStorage keys and is not used as a fallback when account requests fail.
+Supabase Auth handles signup, email verification, login, persistent sessions, logout, and password reset. Account data uses RLS-protected tables for profiles/privacy, internships, saved roles, applications, friendships and requests, career activities/reactions, shared internships, notifications, and roadmap progress. Account requests are not replaced with local data when they fail.
 
 ## Verification
 

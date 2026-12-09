@@ -18,7 +18,7 @@ export default class ErrorBoundary extends React.Component {
           <div>
             <span className="eyebrow">RECOVERING YOUR WORKSPACE</span>
             <h1>That view didn’t load.</h1>
-            <p>Your saved demo data is unchanged. Reload the app to try again.</p>
+            <p>Your saved workspace data is unchanged. Reload the app to try again.</p>
             <button className="primary" onClick={() => window.location.reload()}>
               Reload app
             </button>
