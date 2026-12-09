@@ -2073,6 +2073,12 @@ p {
   font-size: 10px;
 }
 
+.assistant-intro .assistant-disclosure {
+  margin-top: 6px;
+  color: var(--faint);
+  font-size: 9px;
+}
+
 .assistant-orb {
   display: grid;
   width: 46px;
@@ -2142,10 +2148,77 @@ p {
   border-radius: 8px;
 }
 
-.assistant-answer p {
+.assistant-markdown {
   max-width: 85%;
+  min-width: 0;
   margin: 1px 0;
+   color: var(--text);
   font-size: 11px;
+  line-height: 1.65;
+}
+
+.assistant-markdown > :first-child {
+  margin-top: 0;
+}
+
+.assistant-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.assistant-markdown p,
+.assistant-markdown ul,
+.assistant-markdown ol {
+  max-width: 100%;
+  margin: 7px 0;
+}
+
+.assistant-markdown ul,
+.assistant-markdown ol {
+  padding-left: 20px;
+}
+
+.assistant-markdown h1,
+.assistant-markdown h2,
+.assistant-markdown h3,
+.assistant-markdown h4 {
+  margin: 11px 0 5px;
+  font-size: 12px;
+}
+
+.assistant-markdown pre {
+  max-width: 100%;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-soft);
+}
+
+.assistant-markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 0.95em;
+}
+
+.assistant-markdown pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.assistant-markdown a {
+  color: #b6a2ff;
+  text-decoration: underline;
+}
+
+.assistant-retry {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.assistant-error {
+  color: #ffb5b5;
 }
 
 .typing-indicator {

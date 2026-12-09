@@ -41,7 +41,7 @@ function DiscoverPage({
         <div>
           <span className="eyebrow">OPPORTUNITY RADAR</span>
           <h1>{onlySaved ? "Saved roles" : "Find your next opportunity"}</h1>
-          <p>Explore fictional opportunities built for your career journey.</p>
+          <p>Explore opportunities for your career journey. Listings marked fictional are samples, not real openings.</p>
         </div>
       </div>
       <div className="toolbar">

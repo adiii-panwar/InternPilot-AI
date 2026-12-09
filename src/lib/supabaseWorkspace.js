@@ -35,7 +35,7 @@ export async function loadWorkspace(userId) {
 
   const results = await Promise.all([
     client.from("privacy_settings").select("profile_visible, activity_visible, friend_requests_enabled, show_college").eq("user_id", userId).single(),
-    client.from("internships").select("id, title, company, location, mode, eligible_years, required_skills, deadline, category, description, source_url").order("deadline"),
+    client.from("internships").select("id, title, company, location, mode, eligible_years, required_skills, deadline, category, description, source_url, is_fictional").order("deadline"),
     client.from("saved_internships").select("internship_id").eq("user_id", userId),
     client.from("applications").select("id, internship_id, status, applied_at, notes").eq("user_id", userId).order("created_at", { ascending: false }),
     client.from("friendships").select("friend_id").eq("user_id", userId),

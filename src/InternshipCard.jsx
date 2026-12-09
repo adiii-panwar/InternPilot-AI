@@ -46,7 +46,7 @@ function InternshipCard({ role, profile, saved, onSave, onShare }) {
           <Bookmark size={18} fill={isSaved ? "currentColor" : "none"} />
         </button>
       </div>
-      <small className="eyebrow">FICTIONAL LISTING</small>
+      <small className="eyebrow">{role.is_fictional === false ? "REAL OPPORTUNITY" : "FICTIONAL SAMPLE"}</small>
       <h3>{role.title}</h3>
       <p>{role.company}</p>
       <div className="chips">

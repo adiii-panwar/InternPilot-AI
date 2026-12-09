@@ -278,9 +278,8 @@ function App() {
   const [celebrate, setCelebrate] = useState(false);
   const workspaceRequest = useRef(0);
   const authEventSeen = useRef(false);
+  const chatRequest = useRef(null);
   const applicationNoteTimers = useRef(new Map());
-  const answerTimers = useRef(new Map());
-  const pendingAnswers = useRef(new Set());
   const chatSequence = useRef(0);
   const celebrationTimer = useRef(null);
   const activeProfile = authUser
@@ -389,15 +388,20 @@ function App() {
 
   useEffect(
     () => () => {
-      answerTimers.current.forEach((timer) => window.clearTimeout(timer));
-      answerTimers.current.clear();
-      pendingAnswers.current.clear();
+      chatRequest.current?.abort();
       applicationNoteTimers.current.forEach((timer) => window.clearTimeout(timer));
       applicationNoteTimers.current.clear();
       window.clearTimeout(celebrationTimer.current);
     },
     [],
   );
+
+  useEffect(() => {
+    chatRequest.current?.abort();
+    chatRequest.current = null;
+    setChat([]);
+    setTyping(false);
+  }, [authUser?.id]);
 
   const reloadWorkspace = useCallback(async ({ silent = false } = {}) => {
     if (!authUser) return false;
@@ -831,49 +835,67 @@ function App() {
     }
   }, [authUser, reportFailure, setDemoNotes]);
 
-  const ask = useCallback((question) => {
-    const text = question.trim();
-    if (!text) return;
-    const eligibleRoles = roleList.filter((role) =>
-      role.eligible_years.includes(Number(profile.year)),
-    );
-    const relevantRoles = text.toLowerCase().includes("remote")
-      ? eligibleRoles.filter((role) => role.mode === "Remote")
-      : eligibleRoles;
-    relevantRoles.sort(
-      (a, b) =>
-        match(b, profile.skills).percent - match(a, profile.skills).percent,
-    );
-    const bestRole = relevantRoles[0];
-    const response = bestRole
-      ? `Based on your ${authUser ? "profile" : "demo profile"}, explore ${relevantRoles
-          .slice(0, 3)
-          .map(
-            (role) =>
-              `${role.title} (${match(role, profile.skills).percent}% skill match)`,
-          )
-          .join(", ")}. Suggested skills: ${match(bestRole, profile.skills).missing.join(", ") || "keep building your portfolio"}. Eligibility is separate from skill match.`
-      : `I couldn't find a matching ${authUser ? "role" : "demo role"} for that filter. Try asking about all internships or update your profile year.`;
+  const ask = useCallback(async (question) => {
+    const text = typeof question === "string" ? question.trim() : "";
+    if (!text || typing) return;
+
+    const history = chat
+      .filter((turn) => turn.q && turn.a)
+      .flatMap((turn) => [
+        { role: "user", text: turn.q.slice(0, 1000) },
+        { role: "model", text: turn.a.slice(0, 1000) },
+      ])
+      .slice(-6);
     const turnId = ++chatSequence.current;
-    pendingAnswers.current.add(turnId);
+    const controller = new AbortController();
+    chatRequest.current = controller;
     setTyping(true);
     setChat((items) => [...items, { id: turnId, q: text, a: "" }]);
-    const timer = window.setTimeout(() => {
-      setChat((items) =>
-        items.map((item) => item.id === turnId ? { ...item, a: response } : item),
-      );
-      answerTimers.current.delete(turnId);
-      pendingAnswers.current.delete(turnId);
-      setTyping(pendingAnswers.current.size > 0);
-    }, 750);
-    answerTimers.current.set(turnId, timer);
     setMessage("");
-  }, [authUser, profile.skills, profile.year, roleList]);
+
+    try {
+      if (!supabase) throw new Error("Account access is unavailable. Please sign in again.");
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!session?.access_token) throw new Error("Your session has expired. Please sign in again.");
+
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ message: text, history }),
+        signal: controller.signal,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || "The assistant could not complete that request.");
+      }
+      if (typeof result.reply !== "string" || !result.reply.trim()) {
+        throw new Error("The assistant returned an empty response. Please try again.");
+      }
+      setChat((items) =>
+        items.map((item) => item.id === turnId ? { ...item, a: result.reply } : item),
+      );
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setChat((items) =>
+        items.map((item) => item.id === turnId
+          ? { ...item, error: error?.message || "The request failed. Please try again." }
+          : item),
+      );
+    } finally {
+      if (chatRequest.current === controller) {
+        chatRequest.current = null;
+        setTyping(false);
+      }
+    }
+  }, [chat, typing]);
 
   const clearChat = useCallback(() => {
-    answerTimers.current.forEach((timer) => window.clearTimeout(timer));
-    answerTimers.current.clear();
-    pendingAnswers.current.clear();
+    chatRequest.current?.abort();
+    chatRequest.current = null;
     setTyping(false);
     setChat([]);
   }, []);

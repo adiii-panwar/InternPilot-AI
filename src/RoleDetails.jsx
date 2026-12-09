@@ -25,15 +25,18 @@ function RoleDetails({ profile, internships = demoInternships, onSave, onTrack, 
       <div className="grid">
         <section className="card">
           <h2>About this role</h2>
-          <p>Fictional learning opportunity to practice {role.category} through supervised projects.</p>
-          <h3>Responsibilities</h3>
-          <p>Build a sample project, document progress and collaborate with a mentor.</p>
+          <p>{role.description || "Review the employer's official listing for more information."}</p>
+          <h3>{role.is_fictional === false ? "Eligibility" : "Sample eligibility"}</h3>
           <p>Eligible years: {role.eligible_years.join(", ")}</p>
           <p>Deadline: {role.deadline}</p>
           <button onClick={() => onSave(role.id)}>Toggle bookmark</button>{" "}
-          <button onClick={() => onTrack(role.id)}>Track application</button>{" "}
+          <button onClick={() => onTrack(role.id)}>{role.is_fictional === false ? "Track application" : "Track interest"}</button>{" "}
           <button onClick={() => onShare(role)}>Share</button>
-          <p>Real applications unavailable for fictional listings.</p>
+          <p>
+            {role.is_fictional === false
+              ? "Listing details are not independently verified. Confirm current information with the employer before applying."
+              : "Fictional sample only. This is not a real opening and cannot be applied to."}
+          </p>
         </section>
         <section className="card">
           <h2>{percent}% skill match</h2>
