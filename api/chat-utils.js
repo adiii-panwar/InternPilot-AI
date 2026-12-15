@@ -1,6 +1,9 @@
 export const MAX_MESSAGE_LENGTH = 1000;
 export const MAX_HISTORY_LENGTH = 6;
 export const MAX_HISTORY_ENTRY_LENGTH = 1000;
+const MIN_GENERATION_TIMEOUT_MS = 10_000;
+const MAX_GENERATION_TIMEOUT_MS = 12_000;
+const RESPONSE_RESERVE_MS = 1000;
 
 function getHeader(headers, name) {
   if (typeof headers?.get === "function") return headers.get(name);
@@ -74,10 +77,11 @@ export async function generateWithModelFallback({
   modelLoop: for (const model of modelCandidates) {
     for (let retry = 0; ; retry += 1) {
       const remainingMs = deadline - now();
-      if (remainingMs <= 1000) break modelLoop;
+      if (remainingMs <= MIN_GENERATION_TIMEOUT_MS + RESPONSE_RESERVE_MS) break modelLoop;
 
       try {
-        const result = await generate(model, Math.min(7000, remainingMs - 1000));
+        const timeout = Math.min(MAX_GENERATION_TIMEOUT_MS, remainingMs - RESPONSE_RESERVE_MS);
+        const result = await generate(model, timeout);
         return { model, result };
       } catch (error) {
         lastError = error;
@@ -92,7 +96,7 @@ export async function generateWithModelFallback({
         const retryAfterMs = getRetryAfterMs(error, now());
         const delayMs = retryAfterMs ??
           Math.min(maxBackoffMs, initialDelayMs * (2 ** retry));
-        if (delayMs + 1000 >= remainingMs) break;
+        if (delayMs + MIN_GENERATION_TIMEOUT_MS + RESPONSE_RESERVE_MS >= remainingMs) break;
         await sleep(delayMs);
       }
     }

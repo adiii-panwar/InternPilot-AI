@@ -94,9 +94,10 @@ test("retries temporary Gemini errors with exponential backoff", async () => {
   let time = 0;
   let attempts = 0;
   const delays = [];
+  const timeouts = [];
   const result = await generateWithModelFallback({
     modelCandidates: ["primary"],
-    deadline: 10_000,
+    deadline: 30_000,
     now: () => time,
     sleep: async (milliseconds) => {
       delays.push(milliseconds);
@@ -105,8 +106,9 @@ test("retries temporary Gemini errors with exponential backoff", async () => {
     maxRetriesPerModel: 2,
     initialDelayMs: 100,
     maxBackoffMs: 500,
-    generate: async () => {
+    generate: async (model, timeout) => {
       attempts += 1;
+      timeouts.push(timeout);
       if (attempts < 3) throw Object.assign(new Error("Unavailable"), { status: attempts === 1 ? 503 : 504 });
       return "generated";
     },
@@ -115,13 +117,14 @@ test("retries temporary Gemini errors with exponential backoff", async () => {
   assert.equal(result.result, "generated");
   assert.equal(attempts, 3);
   assert.deepEqual(delays, [100, 200]);
+  assert.ok(timeouts.every((timeout) => timeout >= 10_000 && timeout <= 12_000));
 });
 
 test("falls back to the next model after bounded temporary-error retries", async () => {
   const attemptedModels = [];
   const { model, result } = await generateWithModelFallback({
     modelCandidates: ["primary", "fallback"],
-    deadline: 10_000,
+    deadline: 30_000,
     now: () => 0,
     sleep: async () => {},
     maxRetriesPerModel: 1,
@@ -143,7 +146,7 @@ test("uses a temporary error's Retry-After value before retrying", async () => {
   const delays = [];
   const { result } = await generateWithModelFallback({
     modelCandidates: ["primary"],
-    deadline: 10_000,
+    deadline: 30_000,
     now: () => time,
     sleep: async (milliseconds) => {
       delays.push(milliseconds);
@@ -176,7 +179,7 @@ test("respects Retry-After and does not retry or fall back on 429", async () => 
   await assert.rejects(
     generateWithModelFallback({
       modelCandidates: ["primary", "fallback"],
-      deadline: 10_000,
+      deadline: 30_000,
       now: () => 0,
       sleep: async (milliseconds) => delays.push(milliseconds),
       generate: async () => {
@@ -190,6 +193,23 @@ test("respects Retry-After and does not retry or fall back on 429", async () => 
   assert.equal(attempts, 1);
   assert.deepEqual(delays, []);
   assert.equal(getRetryAfterHeader(rateLimitError), "2");
+});
+
+test("does not start a Gemini request that cannot meet the minimum deadline", async () => {
+  let attempts = 0;
+  await assert.rejects(
+    generateWithModelFallback({
+      modelCandidates: ["primary"],
+      deadline: 11_000,
+      now: () => 0,
+      generate: async () => {
+        attempts += 1;
+        return "unexpected";
+      },
+    }),
+    (error) => error.status === 503,
+  );
+  assert.equal(attempts, 0);
 });
 
 test("limits requests per user and resets after the window", () => {
