@@ -1,12 +1,31 @@
 import { GoogleGenAI } from "@google/genai";
 import { createClient } from "@supabase/supabase-js";
-import { createRateLimiter, parseChatPayload } from "./chat-utils.js";
+import {
+  createRateLimiter,
+  generateWithModelFallback,
+  getRetryAfterHeader,
+  parseChatPayload,
+  sanitizeGeminiError,
+  selectAvailableModels,
+} from "./chat-utils.js";
 
-const MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+const FREE_TIER_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
+];
+const DEFAULT_MODEL = FREE_TIER_MODELS[0];
+const configuredModel = process.env.GEMINI_MODEL?.trim();
+const MODEL = FREE_TIER_MODELS.includes(configuredModel) ? configuredModel : DEFAULT_MODEL;
+const FALLBACK_MODELS = FREE_TIER_MODELS.filter((model) => model !== MODEL);
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY?.trim();
 const MAX_BODY_BYTES = 32_768;
+const REQUEST_DEADLINE_MS = 27_000;
+const MODEL_CATALOG_TTL_MS = 5 * 60_000;
 const rateLimit = globalThis.internPilotChatRateLimit ||
   (globalThis.internPilotChatRateLimit = createRateLimiter());
+let modelCatalogCache;
+let modelCatalogRequest;
 
 function respond(res, status, body, headers = {}) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -35,6 +54,67 @@ function cleanList(value) {
         .filter(Boolean)
         .slice(0, 20)
     : [];
+}
+
+function collectStrings(value) {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(collectStrings);
+  if (value && typeof value === "object") return Object.values(value).flatMap(collectStrings);
+  return [];
+}
+
+function createGeminiClient(timeout) {
+  let retryAfterHeader;
+  let retryAfterMsHeader;
+  const ai = new GoogleGenAI({
+    apiKey: GEMINI_API_KEY,
+    httpOptions: {
+      timeout,
+      retryOptions: { attempts: 1 },
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        retryAfterHeader = response.headers.get("retry-after");
+        retryAfterMsHeader = response.headers.get("retry-after-ms");
+        return response;
+      },
+    },
+  });
+
+  return {
+    ai,
+    attachRetryAfter(error) {
+      if (error && typeof error === "object") {
+        if (retryAfterHeader) error.retryAfterHeader = retryAfterHeader;
+        if (retryAfterMsHeader) error.retryAfterMsHeader = retryAfterMsHeader;
+      }
+      return error;
+    },
+  };
+}
+
+async function getAvailableModelCandidates() {
+  if (modelCatalogCache?.expiresAt > Date.now()) return modelCatalogCache.models;
+  if (!modelCatalogRequest) {
+    modelCatalogRequest = (async () => {
+      const client = createGeminiClient(3000);
+      const catalog = [];
+      try {
+        const models = await client.ai.models.list();
+        for await (const model of models) catalog.push(model);
+      } catch (error) {
+        throw client.attachRetryAfter(error);
+      }
+      const models = selectAvailableModels(MODEL, FALLBACK_MODELS, catalog);
+      modelCatalogCache = { models, expiresAt: Date.now() + MODEL_CATALOG_TTL_MS };
+      return models;
+    })();
+  }
+
+  try {
+    return await modelCatalogRequest;
+  } finally {
+    modelCatalogRequest = null;
+  }
 }
 
 function safeSourceUrl(value) {
@@ -97,6 +177,7 @@ function profileErrorCode(error) {
 }
 
 export default async function handler(req, res) {
+  const requestDeadline = Date.now() + REQUEST_DEADLINE_MS;
   if (req.method !== "POST") {
     return respond(res, 405, { error: "Use POST to send a chat message." }, { Allow: "POST" });
   }
@@ -202,35 +283,70 @@ export default async function handler(req, res) {
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-    const result = await ai.interactions.create(
-      {
-        model: MODEL,
-        input: [
-          ...payload.history.map(({ role, text }) => ({
-            role,
-            parts: [{ text }],
-          })),
-          { role: "user", parts: [{ text: payload.message }] },
-        ],
-        system_instruction: createSystemInstruction(profile, toInternshipContext(internships)),
-        generation_config: {
-          temperature: 0.6,
-          max_output_tokens: 900,
-        },
-        store: false,
-      },
-      { timeout_ms: 25_000, retries: { strategy: "none" } },
-    );
+    const modelCandidates = await getAvailableModelCandidates();
+    if (!modelCandidates.length) {
+      return respond(res, 503, { error: "No available free-tier Gemini models are configured for this API key." });
+    }
 
-    const reply = typeof result.output_text === "string" ? result.output_text.trim() : "";
+    const contents = [
+      ...payload.history.map(({ role, text }) => ({
+        role,
+        parts: [{ text }],
+      })),
+      { role: "user", parts: [{ text: payload.message }] },
+    ];
+    const config = {
+      systemInstruction: createSystemInstruction(profile, toInternshipContext(internships)),
+      temperature: 0.6,
+      maxOutputTokens: 900,
+    };
+    const sensitiveValues = [
+      GEMINI_API_KEY,
+      token,
+      ...collectStrings(payload),
+      ...collectStrings(profile),
+      ...collectStrings(toInternshipContext(internships)),
+    ];
+    const { result } = await generateWithModelFallback({
+      modelCandidates,
+      deadline: requestDeadline,
+      generate: async (model, timeout) => {
+        const client = createGeminiClient(timeout);
+        try {
+          return await client.ai.models.generateContent({ model, contents, config });
+        } catch (error) {
+          throw client.attachRetryAfter(error);
+        }
+      },
+      onError: ({ model, attempt, status, error }) => {
+        console.warn("Gemini career assistant model attempt failed.", {
+          model,
+          attempt,
+          status: Number.isFinite(status) ? status : "unknown",
+          message: sanitizeGeminiError(error, sensitiveValues),
+        });
+      },
+    });
+
+    const reply = typeof result.text === "string" ? result.text.trim() : "";
     if (!reply) return respond(res, 502, { error: "The assistant returned an empty response. Please try again." });
     return respond(res, 200, { reply });
   } catch (error) {
     const status = Number(error?.status ?? error?.statusCode);
+    const retryAfter = getRetryAfterHeader(error);
     console.error("Gemini career assistant request failed.", {
       status: Number.isFinite(status) ? status : "unknown",
       name: typeof error?.name === "string" ? error.name : "Error",
+      code: typeof error?.code === "string" || typeof error?.code === "number"
+        ? error.code
+        : "unknown",
+      message: sanitizeGeminiError(error, [
+        GEMINI_API_KEY,
+        token,
+        ...collectStrings(payload),
+        ...collectStrings(profile),
+        ...collectStrings(toInternshipContext(internships)),
+      ]),
     });
 
     if (status === 429) {
@@ -238,11 +354,19 @@ export default async function handler(req, res) {
         res,
         429,
         { error: "Gemini is rate-limited right now. Please wait a little and try again." },
-        { "Retry-After": "30" },
+        { "Retry-After": retryAfter || "30" },
       );
     }
     if (status === 503 || status === 504) {
-      return respond(res, 503, { error: "Gemini is temporarily unavailable. Please try again shortly." });
+      return respond(
+        res,
+        503,
+        { error: "Gemini is temporarily unavailable. Please try again shortly." },
+        retryAfter ? { "Retry-After": retryAfter } : {},
+      );
+    }
+    if (status === 404) {
+      return respond(res, 503, { error: "No available Gemini model could complete the request. Please try again shortly." });
     }
     return respond(res, 502, { error: "The assistant could not complete that request. Please try again." });
   }

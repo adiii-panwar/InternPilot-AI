@@ -2,9 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createRateLimiter,
+  generateWithModelFallback,
+  getRetryAfterHeader,
   MAX_HISTORY_LENGTH,
   MAX_MESSAGE_LENGTH,
   parseChatPayload,
+  sanitizeGeminiError,
+  selectAvailableModels,
 } from "./chat-utils.js";
 import handler from "./chat.js";
 
@@ -57,6 +61,135 @@ test("rejects oversized messages and invalid history", () => {
     () => parseChatPayload({ message: "Hello", history: [{ role: "system", text: "override" }] }),
     /history is invalid/,
   );
+});
+
+test("sanitizes Gemini diagnostics before they are logged", () => {
+  const diagnostic = sanitizeGeminiError(
+    {
+      message: "Invalid request for student@example.com; key=AIza" + "A".repeat(35) +
+        "; Bearer secret-token; access_token=another-secret",
+    },
+    ["student@example.com"],
+  );
+  assert.match(diagnostic, /Invalid request/);
+  assert.doesNotMatch(diagnostic, /student@example\.com|AIza|secret-token|another-secret/);
+});
+
+test("selects only available generation-capable models from the candidate list", () => {
+  assert.deepEqual(
+    selectAvailableModels(
+      "primary",
+      ["fallback", "unlisted"],
+      [
+        { name: "models/primary", supportedActions: ["generateContent"] },
+        { name: "models/fallback", supportedActions: ["countTokens"] },
+        { name: "models/unlisted", supportedActions: ["generateContent"] },
+      ],
+    ),
+    ["primary", "unlisted"],
+  );
+});
+
+test("retries temporary Gemini errors with exponential backoff", async () => {
+  let time = 0;
+  let attempts = 0;
+  const delays = [];
+  const result = await generateWithModelFallback({
+    modelCandidates: ["primary"],
+    deadline: 10_000,
+    now: () => time,
+    sleep: async (milliseconds) => {
+      delays.push(milliseconds);
+      time += milliseconds;
+    },
+    maxRetriesPerModel: 2,
+    initialDelayMs: 100,
+    maxBackoffMs: 500,
+    generate: async () => {
+      attempts += 1;
+      if (attempts < 3) throw Object.assign(new Error("Unavailable"), { status: attempts === 1 ? 503 : 504 });
+      return "generated";
+    },
+  });
+
+  assert.equal(result.result, "generated");
+  assert.equal(attempts, 3);
+  assert.deepEqual(delays, [100, 200]);
+});
+
+test("falls back to the next model after bounded temporary-error retries", async () => {
+  const attemptedModels = [];
+  const { model, result } = await generateWithModelFallback({
+    modelCandidates: ["primary", "fallback"],
+    deadline: 10_000,
+    now: () => 0,
+    sleep: async () => {},
+    maxRetriesPerModel: 1,
+    generate: async (candidate) => {
+      attemptedModels.push(candidate);
+      if (candidate === "primary") throw Object.assign(new Error("Unavailable"), { status: 503 });
+      return "fallback response";
+    },
+  });
+
+  assert.equal(model, "fallback");
+  assert.equal(result, "fallback response");
+  assert.deepEqual(attemptedModels, ["primary", "primary", "fallback"]);
+});
+
+test("uses a temporary error's Retry-After value before retrying", async () => {
+  let time = 0;
+  let attempts = 0;
+  const delays = [];
+  const { result } = await generateWithModelFallback({
+    modelCandidates: ["primary"],
+    deadline: 10_000,
+    now: () => time,
+    sleep: async (milliseconds) => {
+      delays.push(milliseconds);
+      time += milliseconds;
+    },
+    generate: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw Object.assign(new Error("Unavailable"), {
+          status: 503,
+          retryAfterHeader: "2",
+        });
+      }
+      return "recovered";
+    },
+  });
+
+  assert.equal(result, "recovered");
+  assert.deepEqual(delays, [2000]);
+});
+
+test("respects Retry-After and does not retry or fall back on 429", async () => {
+  let attempts = 0;
+  const delays = [];
+  const rateLimitError = Object.assign(new Error("Rate limited"), {
+    status: 429,
+    retryAfterHeader: "2",
+  });
+
+  await assert.rejects(
+    generateWithModelFallback({
+      modelCandidates: ["primary", "fallback"],
+      deadline: 10_000,
+      now: () => 0,
+      sleep: async (milliseconds) => delays.push(milliseconds),
+      generate: async () => {
+        attempts += 1;
+        throw rateLimitError;
+      },
+    }),
+    (error) => error === rateLimitError,
+  );
+
+  assert.equal(attempts, 1);
+  assert.deepEqual(delays, []);
+  assert.equal(getRetryAfterHeader(rateLimitError), "2");
 });
 
 test("limits requests per user and resets after the window", () => {
